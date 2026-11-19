@@ -718,3 +718,9 @@ Controls / invariants (checklist)
 - Change (Max timed searches only): the penalty for a root move depends only on the root position and the move, so it is cached per root move for the search. An entry with no cached value is not computed once the deadline has passed (no penalty for it).
 - Tests: `maxTwoPlyPenaltyCache.test.ts` (cached equals uncached), `maxPostSearchDeadline.test.ts` (returns inside the nominal budget).
 - Self-play, seeds 9054+9055, 20 games per arm, control main f995ce3 vs a832a46: Max timeouts 83 of 732 moves (11.3%) to 12 of 1106 (1.1%); Max losses 0 and 0; Max score 20% to 27.5%. Open: one 898 ms gap with no clock read inside the root alpha-beta loop, not located.
+
+## Phase 7a: Bound the Max depth-1 fallback (issue #7) — pending self-play measurement
+- Finding: the stop poll (`& 1023`) is not the cause of Max overruns. Every node entry already polls the clock. Overruns came from the unbounded depth-1 `findBestMove` fallback in `findBestMoveTimed`, used when the deadline hits before depth 1 completes (0.7–3.3 s over budget, always with `fallbackUsed=true`).
+- Change (Max-only): the fallback now stops at the full `maxTimeMs` and returns its best ordered root move.
+- Tests: `src/ai/__tests__/maxTimeoutFallback.test.ts` (failed 7/8 before, passes after); full suite 164 passed.
+- Not yet run: baseline-vs-variant `bench:selfplay` (needs a fresh seed, 9052+). Summary.json W/D/L is Hard's record. Accept/reject on that evidence is for the maintainer.
