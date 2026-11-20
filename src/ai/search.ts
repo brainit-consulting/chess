@@ -21,6 +21,12 @@ import {
 type SearchOptions = {
   depth: number;
   rng: () => number;
+  // Max timed searches: two-ply loop penalty per root move, keyed by moveCacheKey. The penalty
+  // depends only on the root position and the move, so it is the same in every iteration.
+  twoPlyCache?: Map<string, number>;
+  // Pure "deadline has passed" check, Max timed searches only. A root move whose two-ply
+  // penalty is not cached yet is not computed once this is true.
+  pastDeadline?: () => boolean;
   legalMoves?: Move[];
   playForWin?: boolean;
   recentPositions?: string[];
@@ -990,13 +996,19 @@ function applyRootThreefoldAvoidance(
   });
 }
 
+function moveCacheKey(move: Move): string {
+  return `${move.from.file},${move.from.rank},${move.to.file},${move.to.rank},${move.promotion ?? ''}`;
+}
+
 function applyTwoPlyLoopPenalty(
   state: GameState,
   color: Color,
   scores: RootScore[],
   options: SearchOptions,
   playForWin: boolean,
-  positionCounts?: Map<string, number>
+  positionCounts?: Map<string, number>,
+  cache?: Map<string, number>,
+  pastDeadline?: () => boolean
 ): RootScore[] {
   const penaltyBase = options.twoPlyRepeatPenalty ?? 0;
   if (!playForWin || penaltyBase <= 0) {
@@ -1012,16 +1024,30 @@ function applyTwoPlyLoopPenalty(
     if (entry.baseScore < drawHoldThreshold) {
       continue;
     }
-    const penalty = computeTwoPlyPenalty(
-      state,
-      color,
-      entry,
-      recentSet,
-      positionCounts,
-      penaltyBase,
-      Boolean(options.maxThinking),
-      options.nnueMix
-    );
+    // The penalty is a function of the root position and this move only (no depth, window or
+    // score), so a value computed in an earlier iteration is the value for this one.
+    const cacheKey = cache ? moveCacheKey(entry.move) : null;
+    let penalty = cacheKey !== null ? cache?.get(cacheKey) : undefined;
+    if (penalty === undefined) {
+      // Not computed in an earlier iteration, and the deadline has passed: computing it costs
+      // 50-100 ms of full evals with no clock check. Leave this entry unpenalised.
+      if (pastDeadline && pastDeadline()) {
+        continue;
+      }
+      penalty = computeTwoPlyPenalty(
+        state,
+        color,
+        entry,
+        recentSet,
+        positionCounts,
+        penaltyBase,
+        Boolean(options.maxThinking),
+        options.nnueMix
+      );
+      if (cacheKey !== null) {
+        cache?.set(cacheKey, penalty);
+      }
+    }
     if (penalty > 0) {
       penalizedMoves.set(entry.move, penalty);
     }
@@ -1119,6 +1145,8 @@ type TimedSearchOptions = Omit<SearchOptions, 'depth'> & {
   onProgress?: (update: { depth: number; move: Move | null; score: number | null }) => void;
   aspirationWindow?: number;
   aspirationMaxRetries?: number;
+  // Tests only: recompute the two-ply penalty every iteration instead of caching it.
+  disableTwoPlyCache?: boolean;
 };
 
 export type MateProbeScoredMove = {
@@ -1429,6 +1457,9 @@ export function findBestMoveTimed(
     return 'none';
   };
   const shouldStop = () => getStopReason() !== 'none';
+  const twoPlyCache =
+    options.maxThinking && !options.disableTwoPlyCache ? new Map<string, number>() : undefined;
+  const pastDeadline = options.maxThinking ? shouldStop : undefined;
   let best: Move | null = null;
   let prevScore: number | null = null;
   const tt = options.tt ?? (options.maxThinking ? new Map<string, TTEntry>() : undefined);
@@ -1503,6 +1534,8 @@ export function findBestMoveTimed(
               maxThinking: options.maxThinking,
               usePvs,
               rootDiagnostics: options.rootDiagnostics,
+              twoPlyCache,
+              pastDeadline,
               instrumentation,
               tt,
               ordering
@@ -1538,6 +1571,8 @@ export function findBestMoveTimed(
           maxThinking: options.maxThinking,
           usePvs,
           rootDiagnostics: options.rootDiagnostics,
+          twoPlyCache,
+          pastDeadline,
           instrumentation,
           tt,
           ordering
@@ -1699,6 +1734,9 @@ export function findBestMoveTimedDebug(
     }
     return now() >= effectiveDeadline;
   };
+  const twoPlyCache =
+    options.maxThinking && !options.disableTwoPlyCache ? new Map<string, number>() : undefined;
+  const pastDeadline = options.maxThinking ? shouldStop : undefined;
   const tt = options.tt ?? (options.maxThinking ? new Map<string, TTEntry>() : undefined);
   const ordering =
     options.ordering ?? (options.maxThinking ? createOrderingState(options.maxDepth + 4) : undefined);
@@ -1758,6 +1796,8 @@ export function findBestMoveTimedDebug(
               maxThinking: options.maxThinking,
               usePvs,
               rootDiagnostics: options.rootDiagnostics,
+              twoPlyCache,
+              pastDeadline,
               tt,
               ordering
             },
@@ -1793,6 +1833,8 @@ export function findBestMoveTimedDebug(
           maxThinking: options.maxThinking,
           usePvs,
           rootDiagnostics: options.rootDiagnostics,
+          twoPlyCache,
+          pastDeadline,
           tt,
           ordering
         },
@@ -1844,6 +1886,8 @@ export function findBestMoveTimedDebug(
       maxThinking: options.maxThinking,
       usePvs,
       rootDiagnostics: options.rootDiagnostics,
+      twoPlyCache,
+      pastDeadline,
       tt,
       ordering
     },
@@ -1986,7 +2030,9 @@ function scoreRootMoves(
     adjustedScores,
     options,
     repeatPolicyActive,
-    positionCounts
+    positionCounts,
+    options.twoPlyCache,
+    options.pastDeadline
   );
   const contemptAdjusted = applyRootContempt(twoPlyAdjusted, options, repeatPolicyActive);
   const repeatAdjusted = applyDrawishRepeatPenalty(
