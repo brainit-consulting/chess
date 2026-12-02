@@ -1,0 +1,120 @@
+{
+  "runId": "ctl9055",
+  "startedAt": "2026-11-20T02:34:35.856Z",
+  "finishedAt": "2026-11-20T03:00:08.833Z",
+  "commitSha": "f995ce31b83bfdd27c4e7e75888aca6deb1767ba",
+  "config": {
+    "batchSize": 5,
+    "hardMs": 1000,
+    "maxMs": 3000,
+    "maxPlies": 200,
+    "swap": true,
+    "fenSuite": true,
+    "baseSeed": 9055,
+    "outDir": "C:/Users/snake/.codeden/wt/chess/ed1161a5/.bench-local/control/../ab/ctl9055"
+  },
+  "totals": {
+    "games": 10,
+    "wins": 6,
+    "draws": 4,
+    "losses": 0,
+    "avgPlies": 76.8,
+    "repetitionRate": 30,
+    "mateRate": 60,
+    "avgCapturesPerGame": 15.1,
+    "avgPawnMovesPerGame": 10.7,
+    "earlyRepetitionCount": 1,
+    "avgRepetitionPly": 59.25,
+    "endReasons": {
+      "mate": 6,
+      "stalemate": 0,
+      "repetition": 3,
+      "fiftyMove": 0,
+      "other": 1
+    }
+  },
+  "segments": {
+    "hardAsWhite": {
+      "games": 5,
+      "wins": 3,
+      "draws": 2,
+      "losses": 0,
+      "avgPlies": 89.8,
+      "repetitionRate": 20,
+      "mateRate": 60,
+      "avgCapturesPerGame": 15.6,
+      "avgPawnMovesPerGame": 11.4,
+      "earlyRepetitionCount": 1,
+      "avgRepetitionPly": 33,
+      "endReasons": {
+        "mate": 3,
+        "stalemate": 0,
+        "repetition": 1,
+        "fiftyMove": 0,
+        "other": 1
+      },
+      "timing": {
+        "hard": {
+          "avgMs": 955.0559938053111,
+          "maxMs": 1248.3623000000007,
+          "timeouts": 7,
+          "moveCount": 226
+        },
+        "max": {
+          "avgMs": 2905.99807443946,
+          "maxMs": 3356.514500000005,
+          "timeouts": 26,
+          "moveCount": 223
+        }
+      }
+    },
+    "hardAsBlack": {
+      "games": 5,
+      "wins": 3,
+      "draws": 2,
+      "losses": 0,
+      "avgPlies": 63.8,
+      "repetitionRate": 40,
+      "mateRate": 60,
+      "avgCapturesPerGame": 14.6,
+      "avgPawnMovesPerGame": 10,
+      "earlyRepetitionCount": 0,
+      "avgRepetitionPly": 85.5,
+      "endReasons": {
+        "mate": 3,
+        "stalemate": 0,
+        "repetition": 2,
+        "fiftyMove": 0,
+        "other": 0
+      },
+      "timing": {
+        "hard": {
+          "avgMs": 960.50410691824,
+          "maxMs": 1554.3939000000246,
+          "timeouts": 5,
+          "moveCount": 159
+        },
+        "max": {
+          "avgMs": 2911.521899374996,
+          "maxMs": 3958.1717999998946,
+          "timeouts": 15,
+          "moveCount": 160
+        }
+      }
+    }
+  },
+  "timing": {
+    "hard": {
+      "avgMs": 957.305993766235,
+      "maxMs": 1554.3939000000246,
+      "timeouts": 12,
+      "moveCount": 385
+    },
+    "max": {
+      "avgMs": 2908.305677545689,
+      "maxMs": 3958.1717999998946,
+      "timeouts": 41,
+      "moveCount": 383
+    }
+  }
+}
