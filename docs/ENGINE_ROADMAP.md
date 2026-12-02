@@ -719,9 +719,13 @@ Controls / invariants (checklist)
 - Tests: `maxTwoPlyPenaltyCache.test.ts` (cached equals uncached), `maxPostSearchDeadline.test.ts` (returns inside the nominal budget).
 - Self-play, seeds 9054+9055, 20 games per arm, control main f995ce3 vs a832a46: Max timeouts 83 of 732 moves (11.3%) to 12 of 1106 (1.1%); Max losses 0 and 0; Max score 20% to 27.5%. Open: one 898 ms gap with no clock read inside the root alpha-beta loop, not located.
 
-## Phase 7a: Bound the Max depth-1 fallback (issue #7) — pending maintainer self-play
+## Phase 7a: Bound the Max depth-1 fallback (issue #7) — accepted as a budget fix, no strength change
 - Finding: the stop poll (`& 1023`) is not the cause of Max overruns. Every node entry already calls stopChecker, which reads the clock. Probe at maxTimeMs 1000 on seeded 24-ply positions: longest gap between clock reads was 85 ms. Overruns (0.7-3.3 s) came from the unbounded depth-1 `findBestMove` fallback in `findBestMoveTimed`, used when the deadline hits before depth 1 completes. Every overrun had `fallbackUsed=true`; every run without the fallback ended at ~942 ms.
-- Poll mask intentionally left at 1023: the data shows no gap a tighter mask would close, and it was not measured on self-play. `stopTicker` does reset per call (read from code), so the non-instrumented loop check is effectively dead; a test shows clock reads >= nodes searched either way, so behaviour was not changed.
-- Change (Max-only): the fallback now stops at the full `maxTimeMs` and returns its best ordered root move.
-- Tests: `src/ai/__tests__/maxTimeoutFallback.test.ts`. The timing tests fail on the old search.ts and pass on the fix. Legality, one-legal-move, mate/stalemate and poll-cadence tests were added.
-- Self-play (seeds 9052+) not run by the agent; the maintainer runs those. summary.json W/D/L is Hard's record.
+- Change (Max-only): the fallback now stops at the full `maxTimeMs` and returns its best ordered root move. Hard is unchanged.
+- Tests: `src/ai/__tests__/maxTimeoutFallback.test.ts`. The timing tests fail on the old search.ts and pass on the fix. Legality, one-legal-move, mate/stalemate and poll-cadence tests were added. `stopTicker` resets per call (read from code); a test shows clock reads >= nodes searched either way, so behaviour was not changed.
+- Maintainer's revised criteria (https://github.com/brainit-consulting/chess/issues/7#issuecomment-7324740254): the poll mask stays at 1023 (measured 85 ms max gap); "fewer self-play timeouts" is withdrawn for this PR; the 200 ms timing grace stays for now.
+- Self-play A/B, seed 9053, `--hardMs 1000 --maxMs 3000 --batch 5 --swap --fenSuite`. summary.json W/D/L is Hard's record; Max score = (Hard losses + Hard draws/2)/games.
+  - Control f995ce3: Hard 6/4/0, Max 20%, 0 Max losses, 28 Max timeouts in 418 moves.
+  - Experiment 8169de0, first run: Hard 4/6/0, Max 30%, 36 timeouts in 502 moves (machine load suspected).
+  - Experiment 8169de0, clean rerun: Hard 6/4/0, Max 20%, 0 losses, 40 timeouts in 637 moves (6.3% per move).
+  - Conclusion: no strength change, no extra losses, a flat per-move timeout rate. The self-play timeouts come from `applyTwoPlyLoopPenalty` (issue #11), not from this fallback.
