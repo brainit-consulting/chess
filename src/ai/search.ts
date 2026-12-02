@@ -996,6 +996,29 @@ function applyRootThreefoldAvoidance(
   });
 }
 
+// Debug counters for the two-ply penalty after the deadline (not part of any normal output).
+// calls: calls of applyTwoPlyLoopPenalty with a pastDeadline check.
+// callsWithUncached: calls where at least one eligible root move had no cached penalty after the deadline.
+// uncachedEntries: such root moves, summed over calls.
+// reranks: penalties computed after the deadline because the top-ranked entry had none.
+// dropped: calls where two re-ranks were not enough and the entries without a penalty were dropped.
+const twoPlyDebug = { calls: 0, callsWithUncached: 0, uncachedEntries: 0, reranks: 0, dropped: 0 };
+
+export function getTwoPlyDebugCounters(): Readonly<typeof twoPlyDebug> {
+  return { ...twoPlyDebug };
+}
+
+export function resetTwoPlyDebugCounters(): void {
+  twoPlyDebug.calls = 0;
+  twoPlyDebug.callsWithUncached = 0;
+  twoPlyDebug.uncachedEntries = 0;
+  twoPlyDebug.reranks = 0;
+  twoPlyDebug.dropped = 0;
+}
+
+// Most re-ranks (one penalty computation each, about 40-85 ms) allowed after the deadline.
+const TWO_PLY_MAX_RERANKS_AFTER_DEADLINE = 2;
+
 function moveCacheKey(move: Move): string {
   return `${move.from.file},${move.from.rank},${move.to.file},${move.to.rank},${move.promotion ?? ''}`;
 }
@@ -1020,6 +1043,22 @@ function applyTwoPlyLoopPenalty(
   const sorted = [...scores].sort((a, b) => b.score - a.score).slice(0, topN);
 
   const penalizedMoves = new Map<Move, number>();
+  // Eligible entries that were not computed because the deadline had passed.
+  const unresolved = new Map<Move, RootScore>();
+  if (pastDeadline) {
+    twoPlyDebug.calls += 1;
+  }
+  const compute = (entry: RootScore): number =>
+    computeTwoPlyPenalty(
+      state,
+      color,
+      entry,
+      recentSet,
+      positionCounts,
+      penaltyBase,
+      Boolean(options.maxThinking),
+      options.nnueMix
+    );
   for (const entry of sorted) {
     if (entry.baseScore < drawHoldThreshold) {
       continue;
@@ -1030,20 +1069,13 @@ function applyTwoPlyLoopPenalty(
     let penalty = cacheKey !== null ? cache?.get(cacheKey) : undefined;
     if (penalty === undefined) {
       // Not computed in an earlier iteration, and the deadline has passed: computing it costs
-      // 50-100 ms of full evals with no clock check. Leave this entry unpenalised.
+      // 40-100 ms of full evals with no clock check. Hold it back; it is only computed below
+      // if it would end up ranked first.
       if (pastDeadline && pastDeadline()) {
+        unresolved.set(entry.move, entry);
         continue;
       }
-      penalty = computeTwoPlyPenalty(
-        state,
-        color,
-        entry,
-        recentSet,
-        positionCounts,
-        penaltyBase,
-        Boolean(options.maxThinking),
-        options.nnueMix
-      );
+      penalty = compute(entry);
       if (cacheKey !== null) {
         cache?.set(cacheKey, penalty);
       }
@@ -1053,18 +1085,64 @@ function applyTwoPlyLoopPenalty(
     }
   }
 
-  if (penalizedMoves.size === 0) {
-    return scores;
+  const applyPenalties = (): RootScore[] =>
+    penalizedMoves.size === 0
+      ? scores
+      : scores.map((entry) => {
+          const penalty = penalizedMoves.get(entry.move) ?? 0;
+          if (penalty === 0) {
+            return entry;
+          }
+          return { ...entry, score: entry.score - penalty };
+        });
+
+  let result = applyPenalties();
+  if (unresolved.size === 0) {
+    return result;
   }
 
-  return scores.map((entry) => {
-    const penalty = penalizedMoves.get(entry.move) ?? 0;
-    if (penalty === 0) {
-      return entry;
+  // The chosen move must carry its real penalty. If the entry ranked first has none (it was held
+  // back above), compute it now and re-rank, at most TWO times. Held-back entries that do not
+  // reach the top stay unpenalised, which does not change which move is picked.
+  twoPlyDebug.callsWithUncached += 1;
+  twoPlyDebug.uncachedEntries += unresolved.size;
+  const topUnresolved = (): RootScore | undefined => {
+    let top = -Infinity;
+    for (const entry of result) {
+      top = Math.max(top, entry.score);
     }
-    return { ...entry, score: entry.score - penalty };
-  });
+    return result.find((entry) => entry.score === top && unresolved.has(entry.move));
+  };
+  for (let round = 0; round < TWO_PLY_MAX_RERANKS_AFTER_DEADLINE; round += 1) {
+    const top = topUnresolved();
+    if (!top) {
+      break;
+    }
+    const entry = unresolved.get(top.move) as RootScore;
+    const penalty = compute(entry);
+    if (cache) {
+      cache.set(moveCacheKey(entry.move), penalty);
+    }
+    unresolved.delete(entry.move);
+    if (penalty > 0) {
+      penalizedMoves.set(entry.move, penalty);
+    }
+    twoPlyDebug.reranks += 1;
+    result = applyPenalties();
+  }
+  if (topUnresolved()) {
+    // Still no real penalty on the top entry: keep only entries that have one.
+    const kept = result.filter((entry) => !unresolved.has(entry.move));
+    if (kept.length > 0) {
+      result = kept;
+      twoPlyDebug.dropped += 1;
+    }
+  }
+  return result;
 }
+
+// Exported for tests.
+export const applyTwoPlyLoopPenaltyForTest = applyTwoPlyLoopPenalty;
 
 function computeTwoPlyPenalty(
   state: GameState,

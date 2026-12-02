@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { findBestMoveTimedDebug } from '../search';
+import {
+  applyTwoPlyLoopPenaltyForTest,
+  findBestMoveTimedDebug,
+  getTwoPlyDebugCounters,
+  resetTwoPlyDebugCounters
+} from '../search';
 import { applyMove, createInitialState, getAllLegalMoves, getPositionKey, GameState, Move } from '../../rules';
 
 function seeded(seed: number) {
@@ -114,4 +119,79 @@ describe('Max two-ply loop penalty cache', () => {
     }
     expect(changed).toBeGreaterThan(0);
   }, 120000);
+});
+
+// After the deadline a root move with no cached penalty is not computed up front. But the move
+// that ends up ranked first must carry its real penalty, or Max could pick a looping move
+// because its penalty was skipped.
+describe('Max two-ply penalty after the deadline', () => {
+  const make = () => shuffled([], ['g1f3', 'g8f6', 'f3g1', 'f6g8'], 2);
+
+  function entries(scoreFor: (index: number) => number) {
+    const state = make();
+    const moves = getAllLegalMoves(state, state.activeColor);
+    return {
+      state,
+      scores: moves.map((move, i) => ({
+        move,
+        baseScore: scoreFor(i),
+        score: scoreFor(i),
+        repeatCount: 0,
+        isRepeat: false,
+        givesCheck: false
+      }))
+    };
+  }
+
+  function run(scores: ReturnType<typeof entries>['scores'], state: GameState, expired: boolean) {
+    return applyTwoPlyLoopPenaltyForTest(
+      state,
+      state.activeColor,
+      scores,
+      {
+        depth: 2,
+        rng: seeded(1),
+        maxThinking: true,
+        twoPlyRepeatPenalty: 30,
+        recentPositions: repeatContext(make)
+      },
+      true,
+      state.positionCounts,
+      new Map<string, number>(),
+      expired ? () => true : undefined
+    );
+  }
+
+  const best = (list: Array<{ move: Move; score: number }>) =>
+    list.reduce((a, b) => (b.score > a.score ? b : a));
+
+  it('computes the top entry penalty and re-ranks, matching a run with no deadline', { timeout: 60000 }, () => {
+    // Even-index root moves lead back to a repeated position, odd ones do not. Entry 0 would
+    // win by 5 points without its penalty and loses with it.
+    const { state, scores } = entries((i) => 100 - 5 * i);
+    const full = run(scores, state, false);
+    expect(moveKey(best(full).move)).not.toBe(moveKey(scores[0].move));
+
+    resetTwoPlyDebugCounters();
+    const late = run(scores, state, true);
+    expect(moveKey(best(late).move)).toBe(moveKey(best(full).move));
+    expect(late).toHaveLength(scores.length);
+    const counters = getTwoPlyDebugCounters();
+    expect(counters.callsWithUncached).toBe(1);
+    expect(counters.reranks).toBe(2); // entry 0 (penalised), then entry 1 (no penalty)
+    expect(counters.dropped).toBe(0);
+  });
+
+  it('after two re-ranks keeps only entries that have a real penalty', { timeout: 60000 }, () => {
+    // Entries 0, 2 and 4 are repeats and rank first without penalties. After entries 0 and 2 are
+    // computed, entry 4 still ranks first and has no penalty yet.
+    const { state, scores } = entries((i) => (i === 0 ? 100 : i === 2 ? 99 : i === 4 ? 98 : 50));
+    resetTwoPlyDebugCounters();
+    const late = run(scores, state, true);
+    const counters = getTwoPlyDebugCounters();
+    expect(counters.reranks).toBe(2);
+    expect(counters.dropped).toBe(1);
+    expect(late.some((e) => moveKey(e.move) === moveKey(scores[4].move))).toBe(false);
+    expect(moveKey(best(late).move)).toBe(moveKey(scores[0].move)); // 100 - 36 = 64, the best real score
+  });
 });
