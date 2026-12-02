@@ -712,3 +712,9 @@ Controls / invariants (checklist)
   - strength-per-time proxy: avg depth / nodes per ms (from instrumentation)
 - Suite:
   - Keep using existing SF500 quick bench rungs + seeds.
+
+## Phase 7b: Max two-ply penalty cache (issue #11)
+- Finding (measured, seed 9060 traced self-play, 3000 ms): Max overruns came from `applyTwoPlyLoopPenalty`, which runs after every depth iteration with no clock check. It took 218-510 ms per call in the stopped iteration, and 35 of the 36 moves over 3040 ms would have returned within 80 ms of the engine deadline without it. 4-5% of Max moves were flagged timed out by the bench.
+- Change (Max timed searches only): the penalty for a root move depends only on the root position and the move, so it is cached per root move for the search. An entry with no cached value is not computed once the deadline has passed (no penalty for it).
+- Tests: `maxTwoPlyPenaltyCache.test.ts` (cached equals uncached), `maxPostSearchDeadline.test.ts` (returns inside the nominal budget).
+- Self-play, seeds 9054+9055, 20 games per arm, control main f995ce3 vs a832a46: Max timeouts 83 of 732 moves (11.3%) to 12 of 1106 (1.1%); Max losses 0 and 0; Max score 20% to 27.5%. Open: one 898 ms gap with no clock read inside the root alpha-beta loop, not located.
