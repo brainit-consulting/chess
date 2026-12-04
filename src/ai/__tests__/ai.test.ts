@@ -831,7 +831,7 @@ describe('AI move selection', () => {
     expect(baseline).not.toBeNull();
     expect(pvs).not.toBeNull();
     expect(sameMove(baseline as Move, pvs as Move)).toBe(true);
-  });
+  }, 20000); // fixed-depth correctness check (no wall-clock assertion); two Max depth-2 searches exceed the 5s default on a loaded runner
 
   it('boosts countermove ordering for quiet moves', () => {
     const state = createEmptyState();
