@@ -97,6 +97,8 @@ describe('cancelled search returns the last completed iteration', () => {
       expect(cancelled.started).toEqual([1, 2]);
       expect(cancelled.progress.map((p) => p.depth)).toEqual([1]);
       expect(instrumentation.depthCompleted).toBe(1);
+      expect(instrumentation.hardStopUsed).toBe(true);
+      expect(instrumentation.stopReason).toBe('external_cancel');
       expect(instrumentation.fallbackUsed).toBe(false);
       expect(cancelled.move).toEqual(depth1.move);
     });
